@@ -38,7 +38,7 @@
   "homepage": "https://klarion.sh",
   "repository": {
     "type": "git",
-    "url": "https://github.com/klarionsh/klarion-guard-js.git"
+    "url": "git+https://github.com/klarionsh/klarion-guard-js.git"
   },
   "license": "MIT"
 }
