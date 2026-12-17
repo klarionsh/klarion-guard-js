@@ -1,8 +1,6 @@
-# `@klarion/guard`
+# @klarion/guard
 
-Official zero-dependency Anti-AI-Agent defense SDK for **Klarion Guard Cloud** (`https://klarion.sh`).
-
-Runs on **Node.js 20+**, **Express**, **Next.js Edge Middleware**, and **Cloudflare Workers**.
+JavaScript and TypeScript client for [Klarion Guard](https://klarion.sh). Works with Node.js 20+, Express, Next.js Edge Middleware and Cloudflare Workers with no runtime dependencies.
 
 ## Install
 
@@ -10,20 +8,23 @@ Runs on **Node.js 20+**, **Express**, **Next.js Edge Middleware**, and **Cloudfl
 npm install @klarion/guard
 ```
 
-## Express / Node.js
+## Express
 
 ```js
 import express from 'express';
 import { klarionExpress } from '@klarion/guard';
 
 const app = express();
+
 app.use(
   klarionExpress({
-    site: process.env.GUARD_SITE,
-    secret: process.env.GUARD_EDGE_SECRET,
-    endpoint: process.env.GUARD_ENDPOINT || 'https://klarion.sh',
+    site: process.env.KLARION_SITE,
+    secret: process.env.KLARION_SECRET,
+    endpoint: process.env.KLARION_ENDPOINT || 'https://klarion.sh',
     timeoutMs: 150,
+    requireResponseMac: true,
     failClosed: false,
+    trustProxyHeaders: true,
   })
 );
 ```
@@ -35,18 +36,19 @@ import { NextResponse } from 'next/server';
 import { klarionNextMiddleware } from '@klarion/guard';
 
 const guard = klarionNextMiddleware({
-  site: process.env.GUARD_SITE!,
-  secret: process.env.GUARD_EDGE_SECRET!,
-  endpoint: process.env.GUARD_ENDPOINT || 'https://klarion.sh',
+  site: process.env.KLARION_SITE!,
+  secret: process.env.KLARION_SECRET!,
+  endpoint: process.env.KLARION_ENDPOINT || 'https://klarion.sh',
+  trustProxyHeaders: true,
 });
 
 export async function middleware(request: Request) {
-  const blocked = await guard(request);
-  return blocked ?? NextResponse.next();
+  const intercepted = await guard(request);
+  return intercepted ?? NextResponse.next();
 }
 ```
 
-## Cloudflare Workers (Zero Origin Code Changes)
+## Cloudflare Workers
 
 ```js
 import { klarionWorker } from '@klarion/guard';
@@ -57,3 +59,11 @@ export default klarionWorker({
   endpoint: 'https://klarion.sh',
 });
 ```
+
+## Defaults
+
+Requests are signed with HMAC-SHA256 and responses are checked against `X-Guard-Response-Mac` (`v1`). The client fails open after 150 ms unless `failClosed: true` is set.
+
+## License
+
+MIT

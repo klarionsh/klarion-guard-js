@@ -1,5 +1,5 @@
 /**
- * @klarion/guard — Official Zero-Dependency SDK for Klarion Guard Cloud (https://klarion.sh)
+ * @klarion/guard: JavaScript and TypeScript client for Klarion Guard (https://klarion.sh)
  *
  * Works identically across Node.js 20+, Express, Next.js Edge Middleware, and Cloudflare Workers
  * using standard Web Crypto (`crypto.subtle`) and Fetch API.
