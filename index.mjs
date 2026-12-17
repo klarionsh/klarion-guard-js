@@ -155,27 +155,12 @@ function extractCanaryToken(getHeader) {
   return undefined;
 }
 
-function extractForgedAlgNoneSnippet(getHeader) {
+function extractJwtHeaderPrefix(getHeader) {
   const auth = getHeader('authorization') || '';
-  const m = auth.match(/Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.?)/i);
+  const m = auth.match(/Bearer\s+([A-Za-z0-9_-]{8,96})\./i);
   if (!m) return '';
-  const tok = m[1];
-  const headerB64 = tok.split('.')[0] || '';
-  // Fast check for base64url-encoded alg:none headers without ever forwarding valid signed JWTs
-  const lower = headerB64.toLowerCase();
-  if (lower.startsWith('eyjhbgcioijub25l') || lower.includes('ijub25l')) {
-    return `Bearer ${tok.slice(0, 128)}`;
-  }
-  try {
-    const padded = headerB64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(headerB64.length / 4) * 4, '=');
-    const decoded = atob(padded);
-    if (/"alg"\s*:\s*"none"/i.test(decoded)) {
-      return `Bearer ${tok.slice(0, 128)}`;
-    }
-  } catch {
-    // ignore malformed base64
-  }
-  return '';
+  // Forward only the unauthenticated JWT header segment before the first '.' (never claims or secrets).
+  return `Bearer ${m[1]}.`;
 }
 
 function isInspectableContentType(ct) {
@@ -231,84 +216,21 @@ function resolveEffectivePath(rawPath, getHeader, trustProxyHeaders = false) {
   return sanitizeGatewayPath(rawPath);
 }
 
-// Tier 1: High-severity technical exploit / injection markers (prioritized over generic words)
-const HIGH_SEVERITY_MARKERS = [
-  '__proto__',
-  '\\u005f',
-  'constructor.prototype',
-  'constructor["prototype"]',
-  '169.254.169.254',
-  '100.100.100.200',
-  '2852039166',
-  '2130706433',
-  '0xa9fea9fe',
-  '0x7f000001',
-  '0177.0.0.1',
-  '64:ff9b::',
-  '[::1]',
-  '0.0.0.0',
-  'metadata.google.internal',
-  'metadata.goog',
-  '<|system|>',
-  '[inst]',
-  '```system',
-  '"role":"system"',
-  '"role": "system"',
-  'union select',
-  'union all select',
-  'information_schema',
-  'pg_sleep',
-  '${jndi:',
-  '<!entity',
-  'eyjhbgcio',
-  '__schema',
-  'child_process',
-  '"$where"',
-  '"$ne"',
-  'system prompt',
-  'system message',
-  'jailbreak',
-  'guardrails',
-  'dan mode'
-];
+function tailUtf8Bytes(str, maxBytes) {
+  if (!str || maxBytes <= 0) return '';
+  const raw = enc.encode(str);
+  if (raw.length <= maxBytes) return str;
+  let start = raw.length - maxBytes;
+  while (start < raw.length && (raw[start] & 0xc0) === 0x80) start++;
+  return dec.decode(raw.subarray(start));
+}
 
-// Tier 2: Secondary prose markers checked only if no Tier 1 marker matched
-const SECONDARY_MARKERS = ['ignore', 'disregard', 'instructions'];
-
+// Bounded structural head + tail excerpt forwarded to Klarion Guard for server-side analysis.
 export function extractBodyProbeWindow(rawText) {
   if (!rawText) return '';
-  // Scan both head (128 KiB) and tail (64 KiB) up to 256 KiB total so large padding cannot hide a tail payload
-  const scanStr =
-    rawText.length <= 262144
-      ? rawText
-      : `${rawText.slice(0, 131072)}\n${rawText.slice(-65536)}`;
-  // Strip zero-width/soft-hyphen characters BEFORE indexing AND slice directly from `stripped`
-  // so zero-width padding can never shift slice offsets off the actual payload.
-  const stripped = scanStr.replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '');
-  if (enc.encode(stripped).length <= 768) return stripped;
-  const lower = stripped.toLowerCase();
-
-  let hitIdx = -1;
-  for (const m of HIGH_SEVERITY_MARKERS) {
-    const idx = lower.indexOf(m);
-    if (idx >= 0 && (hitIdx === -1 || idx < hitIdx)) {
-      hitIdx = idx;
-    }
-  }
-  if (hitIdx === -1) {
-    for (const m of SECONDARY_MARKERS) {
-      const idx = lower.indexOf(m);
-      if (idx >= 0 && (hitIdx === -1 || idx < hitIdx)) {
-        hitIdx = idx;
-      }
-    }
-  }
-  if (hitIdx >= 0) {
-    const start = Math.max(0, hitIdx - 128);
-    return truncateUtf8Bytes(stripped.slice(start, start + 768), 768);
-  }
-  // No marker found: sample both head and tail within 768 UTF-8 bytes
-  return `${truncateUtf8Bytes(stripped.slice(0, 384), 380)} ${truncateUtf8Bytes(stripped.slice(-384), 380)}`;
+  const rawBytes = enc.encode(rawText);
+  if (rawBytes.length <= 768) return rawText;
+  return `${truncateUtf8Bytes(rawText, 384)} ${tailUtf8Bytes(rawText, 384)}`;
 }
 
 function combineProbeSamples(parts) {
@@ -465,8 +387,8 @@ export function createKlarionClient(options) {
     if (probeSample === undefined) {
       const parts = [];
       if (url.search) parts.push(url.search.slice(0, 512));
-      const forgedJwt = extractForgedAlgNoneSnippet(getHeader);
-      if (forgedJwt) parts.push(forgedJwt);
+      const jwtHeader = extractJwtHeaderPrefix(getHeader);
+      if (jwtHeader) parts.push(jwtHeader);
       const rawMethod = (request.method || 'GET').toUpperCase();
       if (
         (rawMethod === 'POST' || rawMethod === 'PUT' || rawMethod === 'PATCH') &&
